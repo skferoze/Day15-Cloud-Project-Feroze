@@ -1,4 +1,4 @@
-AWSTemplateFormatVersion: '2010-09-09'
+AWSTemplateFormatVersion: '2010-09-09' # it has some changes
 Description: Full-Stack VPC, EC2, and S3 Deployment for Day 14 IaC Practice
 
 # ------------------------------------------------------------
