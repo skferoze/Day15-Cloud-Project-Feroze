@@ -1,0 +1,149 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Full-Stack VPC, EC2, and S3 Deployment for Day 14 IaC Practice
+
+# ------------------------------------------------------------
+# 1. PARAMETERS (Inputs you can easily change at deploy time)
+# ------------------------------------------------------------
+Parameters:
+  VPCName:
+    Type: String
+    Default: Day14-Feroze-VPC
+    Description: Name of the VPC to create.
+  InstanceType:
+    Type: String
+    Default: t2.micro
+    AllowedValues: [t2.micro, t3.micro]
+    Description: Instance type for the EC2 server (must be Free Tier compatible).
+  KeyName:
+    Type: AWS::EC2::KeyPair::KeyName
+    Description: Name of an existing EC2 KeyPair to enable SSH access.
+
+# ------------------------------------------------------------
+# 2. RESOURCES (The actual AWS components)
+# ------------------------------------------------------------
+Resources:
+
+  # 2.1 Networking Base
+  VPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - Key: Name
+          Value: !Ref VPCName
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: Name
+          Value: !Sub '${VPCName}-IGW'
+
+  AttachGateway:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref VPC
+      InternetGatewayId: !Ref InternetGateway
+
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.0.1.0/24
+      MapPublicIpOnLaunch: true
+      AvailabilityZone: !Select [ 0, !GetAZs '' ] # Picks the first AZ in the Region
+      Tags:
+        - Key: Name
+          Value: !Sub '${VPCName}-Public-1'
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref VPC
+      Tags:
+        - Key: Name
+          Value: !Sub '${VPCName}-Public-RT'
+
+  InternetRoute:
+    Type: AWS::EC2::Route
+    DependsOn: AttachGateway # Must attach the IGW before setting the route
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  SubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet
+      RouteTableId: !Ref PublicRouteTable
+      
+  # 2.2 Security Group for the Server
+  WebSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Enable HTTP and SSH access
+      VpcId: !Ref VPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: '22'
+          ToPort: '22'
+          CidrIp: 0.0.0.0/0
+        - IpProtocol: tcp
+          FromPort: '80'
+          ToPort: '80'
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: !Sub '${VPCName}-Web-SG'
+
+  # 2.3 Compute Resource
+  MyEC2Instance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: /aws/service/ami-amazon-linux-latest/amzn2-ami-hvm-x86_64-gp2 # Latest Linux 2 AMI
+      InstanceType: !Ref InstanceType
+      KeyName: !Ref KeyName
+      SubnetId: !Ref PublicSubnet
+      SecurityGroupIds:
+        - !Ref WebSecurityGroup
+      Tags:
+        - Key: Name
+          Value: Day14-CFN-Server
+      UserData: # Install a basic web server on launch
+        Fn::Base64:
+          !Sub |
+            #!/bin/bash
+            yum update -y
+            yum install -y httpd
+            systemctl start httpd
+            systemctl enable httpd
+            echo "<h1>CloudFormation Deployed Server - Sk. Feroze was here!</h1>" > /var/www/html/index.html
+            
+  # 2.4 Scalable Storage (S3)
+  MyS3Bucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: day14-feroze-project-bucket-${AWS::AccountId} # Must be unique! Uses AWS Account ID to ensure uniqueness
+      AccessControl: Private
+      VersioningConfiguration:
+        Status: Enabled
+      Tags:
+        - Key: Name
+          Value: Day14-IaC-Storage
+
+# ------------------------------------------------------------
+# 3. OUTPUTS (Useful info exported after successful deployment)
+# ------------------------------------------------------------
+Outputs:
+  VPCId:
+    Description: The ID of the new VPC
+    Value: !Ref VPC
+  ServerPublicIP:
+    Description: Public IP of the deployed web server
+    Value: !GetAtt MyEC2Instance.PublicIp
+  S3BucketName:
+    Description: The name of the S3 bucket created
+    Value: !Ref MyS3Bucket
